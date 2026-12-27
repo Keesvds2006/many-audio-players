@@ -100,7 +100,8 @@ main{padding:20px max(16px,3vw) 90px}
 <div id="note" role="status" hidden></div>
 <div id="toast" role="status" hidden><span id="msg"></span><button id="undo">Undo</button></div>
 <script>
-{
+(()=>{ // a function, not a bare block: Safari loses block variables inside function declarations
+'use strict';
 const $=i=>document.getElementById(i);
 const COL=['#ff7a5c','#ff9ecb','#ffd23f','#6fd6d0','#bda8ff'];
 const PLAY='<svg viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg>',PAUSE='<svg viewBox="0 0 24 24"><path d="M5 3h5v18H5zM14 3h5v18h-5z"/></svg>';
@@ -429,7 +430,7 @@ slider($('master'),v=>{master=v;ps.forEach(level)},saveAll);
 setInterval(()=>{if(ps.some(p=>!p.a.paused))saveAll()},5000);
 addEventListener('pagehide',saveAll);
 document.addEventListener('visibilitychange',()=>document.hidden?saveAll():wake());
-}
+})();
 </script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
 </body></html>
