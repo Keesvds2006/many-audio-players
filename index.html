@@ -97,7 +97,7 @@ main{padding:20px max(16px,3vw) 90px}
 <button id="add2" class="add">Add files</button>
 </section>
 <section id="list" aria-label="Players"></section>
-<p id="ver">Version 4</p>
+<p id="ver">Version 5</p>
 </main>
 <div id="note" role="status" hidden></div>
 <div id="toast" role="status" hidden><span id="msg"></span><button id="undo">Undo</button></div>
@@ -108,7 +108,7 @@ const $=i=>document.getElementById(i);
 const COL=['#ff7a5c','#ff9ecb','#ffd23f','#6fd6d0','#bda8ff'];
 const PLAY='<svg viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg>',PAUSE='<svg viewBox="0 0 24 24"><path d="M5 3h5v18H5zM14 3h5v18h-5z"/></svg>';
 const TYPES={mp3:'audio/mpeg',m4a:'audio/mp4',m4b:'audio/mp4',mp4:'video/mp4',aac:'audio/aac',wav:'audio/wav',flac:'audio/flac',aif:'audio/aiff',aiff:'audio/aiff',caf:'audio/x-caf',ogg:'audio/ogg',opus:'audio/ogg'};
-const VERSION='Version 4',KEY='many-audio-v1';
+const VERSION='Version 5',KEY='many-audio-v1';
 let noteT=0;
 const note=(t,ms=0)=>{clearTimeout(noteT);$('note').textContent=t;$('note').hidden=!t;if(ms)noteT=setTimeout(()=>note(''),ms)};
 addEventListener('error',e=>{if(e.message)note('Something went wrong: '+e.message,15000)});
@@ -120,7 +120,7 @@ let master=mem._master??100;
 const wake=()=>{if(ctx&&ctx.state!=='running')ctx.resume().catch(()=>{})};
 for(const e of ['pointerup','touchend','click'])addEventListener(e,wake,true);
 
-// The varispeed engine. It runs on the audio thread and resamples the file itself: no timestretch, pitch follows speed.
+// The varispeed engine. It resamples the file itself: no timestretch, pitch follows speed.
 class Core{
   constructor(c){
     Object.assign(this,c); // len and C (chunk length) in file samples, ratio = file rate / output rate, rate, loop, out
@@ -308,21 +308,12 @@ async function source(f){
   if(str(h,0).startsWith('ID3')||frame(h,0)||/\.(mp3|aac)$/i.test(f.name))return streamSource(f);
   return null;
 }
-let worklet=null;
 function audio(){
-  if(!ctx){
-    const A=window.AudioContext||window.webkitAudioContext;
-    try{ctx=new A({latencyHint:'playback'})}catch(e){ctx=new A()}
-    const code=Core.toString()+`
-registerProcessor('varispeed',class extends AudioWorkletProcessor{
-  static get parameterDescriptors(){return [{name:'speed',defaultValue:1,minValue:.1,maxValue:8,automationRate:'k-rate'}]}
-  constructor(o){super();this.c=new Core(o.processorOptions);this.n=0;this.on=true;this.port.onmessage=e=>{if(e.data.close)this.on=false;else this.c.msg(e.data)}}
-  process(i,[o],q){const c=this.c;c.to=c.ratio*q.speed[0];c.render(o[0],o[1]);this.n+=o[0].length;if(this.n>=6144||c.ended&&!this.was){this.n=0;this.port.postMessage({pos:c.pos,id:c.id,ended:c.ended})}this.was=c.ended;return this.on}
-});`;
-    worklet=ctx.audioWorklet?ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code],{type:'text/javascript'}))).then(()=>true,()=>false):Promise.resolve(false);
-  }
+  if(!ctx){const A=window.AudioContext||window.webkitAudioContext;try{ctx=new A({latencyHint:'playback'})}catch(e){ctx=new A()}}
   return ctx;
 }
+const BLOCK=1024,playing=new Set();let pumpT=0;
+const pumpAll=()=>{for(const a of playing)a.pump()};
 // Looks like an audio element to the rest of the page, but plays through Core. Rare formats fall back to a real one.
 class Player extends EventTarget{
   constructor(file){super();audio();this.file=file;this.out=ctx.createGain();this.paused=true;this._loop=false;this.rate=1;this.p=0;this.id=0;this.have=new Set()}
@@ -338,8 +329,8 @@ class Player extends EventTarget{
   set loop(v){this._loop=v;if(this.m)this.m.loop=v;else{this.send({loop:v});this.feed()}}
   speed(r){
     this.rate=r;
-    if(!this.m){ // no messages while dragging: they would interrupt the audio thread
-      if(this.node)this.node.parameters.get('speed').value=r;else if(this.core)this.core.msg({rate:r});
+    if(!this.m){
+      if(this.core){this.hot=performance.now();this.core.msg({rate:r});this.cut(ctx.currentTime+.05);this.pump()}
       return;
     }
     if(!this.t)this.t=setTimeout(()=>{this.t=0;this.m.preservesPitch=this.m.webkitPreservesPitch=false;this.m.playbackRate=this.rate},120);
@@ -351,25 +342,59 @@ class Player extends EventTarget{
     this.paused=false;this.send({run:true});this.emit('play');this.feed();
   }
   pause(){if(this.m){this.m.pause();return}if(this.paused)return;this.paused=true;this.send({run:false});this.emit('pause')}
-  send(m,t){if(this.node)this.node.port.postMessage(m,t||[]);else if(this.core&&!m.close)this.core.msg(m)}
-  got(r){
-    if(r.id!==this.id)return;
-    this.p=r.pos;
-    if(r.ended&&!this.paused){this.paused=true;this.emit('timeupdate');this.emit('pause')}
-    else if(!this.paused){this.emit('timeupdate');this.feed()}
+  send(m){
+    if(!this.core)return;
+    if(m.seek!==undefined||m.run===false)this.flush();
+    if(m.seek!==undefined)m={seek:m.seek,id:m.id};
+    this.core.msg(m);
+    if(m.run){playing.add(this);if(!pumpT)pumpT=setInterval(pumpAll,30);this.pump()}
+    else if(m.run===false){playing.delete(this);if(!playing.size){clearInterval(pumpT);pumpT=0}}
+    else if(m.chunk!==undefined||m.seek!==undefined||m.loop!==undefined)this.pump();
+  }
+  // Sound is made a little ahead in blocks and queued on the browser's native audio thread, so a busy screen can't interrupt it.
+  pump(){
+    const c=this.core;if(!c||this.paused)return;
+    const now=ctx.currentTime,sr=ctx.sampleRate,q=this.q;
+    while(q.length>1&&q[1].t<=now)q.shift();
+    if(q.length&&q[0].t<=now){const b=q[0];let p=b.pos+Math.min(now-b.t,BLOCK/sr)*sr*b.step;if(p>=c.len)p=c.loop?p-c.len:c.len;this.got(p,q.length===1&&c.ended&&now>=b.t+BLOCK/sr)}
+    if(this.paused)return;
+    const until=now+(document.hidden?2.5:performance.now()-(this.hot||0)<400?.3:Z<8?1.2:.5);
+    if(this.next<now+.005)this.next=Math.ceil((now+.03)*sr)/sr;
+    while(this.next<until&&!c.ended){
+      if(c.env<=0&&c.seekTo<0&&!c.has(c.pos))break; // still decoding
+      const b={t:this.next,pos:c.seekTo>=0?c.seekTo:c.pos,step:c.step,mid:c.mid,env:c.env,run:c.run,seekTo:c.seekTo};
+      const buf=ctx.createBuffer(2,BLOCK,sr);c.render(buf.getChannelData(0),buf.getChannelData(1));
+      const n=b.n=ctx.createBufferSource();n.buffer=buf;n.connect(this.gate);n.start(b.t);
+      q.push(b);this.next=Math.round(this.next*sr+BLOCK)/sr;
+    }
+  }
+  cut(t){ // take back blocks that haven't started, so a change is heard quickly; the engine resumes from the same sample
+    const q=this.q;let b=null;
+    while(q.length&&q[q.length-1].t>t){b=q.pop();b.n.disconnect()}
+    if(!b)return;
+    const c=this.core;c.pos=b.pos;c.step=b.step;c.mid=b.mid;c.env=b.env;c.run=b.run;c.seekTo=b.seekTo;c.ended=false;this.next=b.t;
+  }
+  flush(){ // fade out what is queued and go back to the point that was actually heard
+    const c=this.core,g=this.gate;if(!g||!this.q.length)return;
+    if(c.seekTo<0&&this.q[0].t<=ctx.currentTime)c.pos=Math.min(this.p,c.len-1);
+    g.gain.setTargetAtTime(0,ctx.currentTime,.006);setTimeout(()=>g.disconnect(),120);
+    this.gate=ctx.createGain();this.gate.connect(this.out);
+    c.env=0;c.ended=false;c.step=c.mid=c.to;this.q=[];this.next=0;
+  }
+  got(pos,ended){
+    this.p=pos;
+    const now=performance.now();
+    if(ended){this.paused=true;this.send({run:false});this.p=this.src.len;this.emit('timeupdate');this.emit('pause')}
+    else if(now-(this.said||0)>100){this.said=now;this.emit('timeupdate');this.feed()}
   }
   async open(){
     let s=null;
     try{s=await source(this.file);if(s)await Promise.race([s.get(0),new Promise((_,no)=>setTimeout(no,10000))])}catch(e){s=null}
     if(!s){s=await this.media();if(!s)return}
-    const ok=await worklet;if(this.closed)return;
-    $('ver').textContent=VERSION+(Z<8?', light engine':'')+(ok?'':', basic audio mode');
-    const o={len:s.len,C:s.C,ratio:s.sr/ctx.sampleRate,rate:this.rate,loop:this._loop,out:ctx.sampleRate,Z};
-    if(ok){this.node=new AudioWorkletNode(ctx,'varispeed',{numberOfInputs:0,outputChannelCount:[2],processorOptions:o,parameterData:{speed:this.rate}});this.node.port.onmessage=e=>this.got(e.data);this.node.connect(this.out)}
-    else{
-      const c=this.core=new Core(o),n=this.sp=ctx.createScriptProcessor(4096,1,2);
-      n.onaudioprocess=e=>{c.render(e.outputBuffer.getChannelData(0),e.outputBuffer.getChannelData(1));this.got({pos:c.pos,id:c.id,ended:c.ended})};n.connect(this.out);
-    }
+    if(this.closed)return;
+    $('ver').textContent=VERSION+(Z<8?', light engine':'');
+    this.core=new Core({len:s.len,C:s.C,ratio:s.sr/ctx.sampleRate,rate:this.rate,loop:this._loop,out:ctx.sampleRate,Z});
+    this.gate=ctx.createGain();this.gate.connect(this.out);this.q=[];this.next=0;
     this.src=s;this.emit('loadedmetadata');this.feed();
   }
   media(){ // formats we can't cut into pieces: decode short ones whole, let the browser play long ones
@@ -401,25 +426,25 @@ class Player extends EventTarget{
       for(const k of this.have)if(!want.includes(k)&&k!==cur-1&&!(k>cur&&k<=cur+(this.paused?2:10))){this.have.delete(k);this.send({drop:k})}
       const k=want.find(k=>!this.have.has(k));if(k===undefined||this.closed)break;
       let d;try{d=await s.get(k)}catch(e){d=[new Float32Array(1)]}
-      this.have.add(k);this.send({chunk:k,data:d},d.map(x=>x.buffer));
+      this.have.add(k);this.send({chunk:k,data:d});
     }}finally{this.busy=false}
   }
-  close(){this.closed=true;this.pause();this.send({close:true});for(const n of [this.node,this.sp,this.out])if(n)n.disconnect();if(this.sp)this.sp.onaudioprocess=null;if(this.m)this.m.removeAttribute('src');if(this.url)URL.revokeObjectURL(this.url)}
+  close(){this.closed=true;this.pause();this.core=null;setTimeout(()=>this.out.disconnect(),150);if(this.m)this.m.removeAttribute('src');if(this.url)URL.revokeObjectURL(this.url)}
 }
 function route(p){
   if(p.gain)return;
   p.lp=ctx.createBiquadFilter();p.hp=ctx.createBiquadFilter();p.gain=ctx.createGain();
   p.lp.type='lowpass';p.hp.type='highpass';
   p.lp.Q.value=p.hp.Q.value=-3; // dB: Butterworth, so no resonant peak, 12 dB per octave
-  p.lp.frequency.value=ctx.sampleRate/2;p.hp.frequency.value=0;p.gain.gain.value=p.vol*master/1e4;
+  p.lp.frequency.value=ctx.sampleRate*.49;p.hp.frequency.value=5;p.gain.gain.value=p.vol*master/1e4;
   p.a.out.connect(p.lp).connect(p.hp).connect(p.gain).connect(ctx.destination);
 }
 function level(p){p.gain.gain.setTargetAtTime(p.vol*master/1e4,ctx.currentTime,.02)}
 const lpHz=f=>18000*Math.pow(120/18000,-f/100),hpHz=f=>20*Math.pow(6000/20,f/100);
 function tone(p){
   const t=ctx.currentTime;
-  p.lp.frequency.setTargetAtTime(p.f<0?lpHz(p.f):ctx.sampleRate/2,t,.02);
-  p.hp.frequency.setTargetAtTime(p.f>0?hpHz(p.f):0,t,.02);
+  p.lp.frequency.setTargetAtTime(p.f<0?lpHz(p.f):ctx.sampleRate*.49,t,.02);
+  p.hp.frequency.setTargetAtTime(p.f>0?hpHz(p.f):5,t,.02);
 }
 const fmt=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).padStart(2,'0');return h?h+':'+String(m).padStart(2,'0')+':'+x:m+':'+x};
 const jobs=new Map();
@@ -590,7 +615,7 @@ $('master').value=master;
 slider($('master'),v=>{master=v;ps.forEach(level)},saveAll);
 setInterval(()=>{if(ps.some(p=>!p.a.paused))saveAll()},5000);
 addEventListener('pagehide',saveAll);
-document.addEventListener('visibilitychange',()=>document.hidden?saveAll():wake());
+document.addEventListener('visibilitychange',()=>{pumpAll();document.hidden?saveAll():wake()});
 })();
 </script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
