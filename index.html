@@ -97,7 +97,7 @@ main{padding:20px max(16px,3vw) 90px}
 <button id="add2" class="add">Add files</button>
 </section>
 <section id="list" aria-label="Players"></section>
-<p id="ver">Version 2</p>
+<p id="ver">Version 3</p>
 </main>
 <div id="note" role="status" hidden></div>
 <div id="toast" role="status" hidden><span id="msg"></span><button id="undo">Undo</button></div>
@@ -108,7 +108,7 @@ const $=i=>document.getElementById(i);
 const COL=['#ff7a5c','#ff9ecb','#ffd23f','#6fd6d0','#bda8ff'];
 const PLAY='<svg viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg>',PAUSE='<svg viewBox="0 0 24 24"><path d="M5 3h5v18H5zM14 3h5v18h-5z"/></svg>';
 const TYPES={mp3:'audio/mpeg',m4a:'audio/mp4',m4b:'audio/mp4',mp4:'video/mp4',aac:'audio/aac',wav:'audio/wav',flac:'audio/flac',aif:'audio/aiff',aiff:'audio/aiff',caf:'audio/x-caf',ogg:'audio/ogg',opus:'audio/ogg'};
-const KEY='many-audio-v1';
+const VERSION='Version 3',KEY='many-audio-v1';
 let noteT=0;
 const note=(t,ms=0)=>{clearTimeout(noteT);$('note').textContent=t;$('note').hidden=!t;if(ms)noteT=setTimeout(()=>note(''),ms)};
 addEventListener('error',e=>{if(e.message)note('Something went wrong: '+e.message,15000)});
@@ -125,7 +125,7 @@ class Core{
   constructor(c){
     Object.assign(this,c); // len and C (chunk length) in file samples, ratio = file rate / output rate, rate, loop, out
     this.chunks=new Map();this.pos=0;this.run=false;this.env=0;this.seekTo=-1;this.id=0;this.ended=false;
-    this.step=this.to=this.ratio*this.rate;this.k=1-Math.exp(-1/(.09*this.out)); // 90 ms glide
+    this.step=this.mid=this.to=this.ratio*this.rate;this.k=1-Math.exp(-1/(.03*this.out)); // two 30 ms glides in a row: smooth, with little lag
     const T=this.T=new Float32Array(8*512+2); // windowed sinc, 8 zero crossings each side
     for(let i=0;i<8*512;i++){const x=i/512,w=.42+.5*Math.cos(Math.PI*x/8)+.08*Math.cos(Math.PI*x/4);T[i]=x?Math.sin(Math.PI*x)/(Math.PI*x)*w:1}
   }
@@ -146,12 +146,12 @@ class Core{
   render(L,R){
     const {T,C}=this;let ok=this.has(this.pos)&&this.has(this.pos+this.step*1000);
     for(let j=0;j<L.length;j++){
-      this.step+=(this.to-this.step)*this.k;
+      this.mid+=(this.to-this.mid)*this.k;this.step+=(this.mid-this.step)*this.k;
       this.env+=this.run&&ok&&this.seekTo<0?.0025:-.0025; // short fades, so starts, stops and jumps never click
       if(this.env>1)this.env=1;
       if(this.env<=0){
         this.env=0;L[j]=R[j]=0;
-        if(!this.run)this.step=this.to;
+        if(!this.run)this.step=this.mid=this.to;
         if(this.seekTo>=0){this.pos=this.seekTo;this.seekTo=-1;ok=false}
         continue;
       }
@@ -302,8 +302,9 @@ function audio(){
     try{ctx=new A({latencyHint:'playback'})}catch(e){ctx=new A()}
     const code=Core.toString()+`
 registerProcessor('varispeed',class extends AudioWorkletProcessor{
+  static get parameterDescriptors(){return [{name:'speed',defaultValue:1,minValue:.1,maxValue:8,automationRate:'k-rate'}]}
   constructor(o){super();this.c=new Core(o.processorOptions);this.n=0;this.on=true;this.port.onmessage=e=>{if(e.data.close)this.on=false;else this.c.msg(e.data)}}
-  process(i,[o]){const c=this.c;c.render(o[0],o[1]);this.n+=o[0].length;if(this.n>=4096||c.ended&&!this.was){this.n=0;this.port.postMessage({pos:c.pos,id:c.id,ended:c.ended})}this.was=c.ended;return this.on}
+  process(i,[o],q){const c=this.c;c.to=c.ratio*q.speed[0];c.render(o[0],o[1]);this.n+=o[0].length;if(this.n>=6144||c.ended&&!this.was){this.n=0;this.port.postMessage({pos:c.pos,id:c.id,ended:c.ended})}this.was=c.ended;return this.on}
 });`;
     worklet=ctx.audioWorklet?ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code],{type:'text/javascript'}))).then(()=>true,()=>false):Promise.resolve(false);
   }
@@ -324,7 +325,10 @@ class Player extends EventTarget{
   set loop(v){this._loop=v;if(this.m)this.m.loop=v;else{this.send({loop:v});this.feed()}}
   speed(r){
     this.rate=r;
-    if(!this.m){this.send({rate:r});this.feed();return}
+    if(!this.m){ // no messages while dragging: they would interrupt the audio thread
+      if(this.node)this.node.parameters.get('speed').value=r;else if(this.core)this.core.msg({rate:r});
+      return;
+    }
     if(!this.t)this.t=setTimeout(()=>{this.t=0;this.m.preservesPitch=this.m.webkitPreservesPitch=false;this.m.playbackRate=this.rate},120);
   }
   async play(){
@@ -346,8 +350,9 @@ class Player extends EventTarget{
     try{s=await source(this.file);if(s)await Promise.race([s.get(0),new Promise((_,no)=>setTimeout(no,10000))])}catch(e){s=null}
     if(!s){s=await this.media();if(!s)return}
     const ok=await worklet;if(this.closed)return;
+    $('ver').textContent=VERSION+(ok?'':', basic audio mode');
     const o={len:s.len,C:s.C,ratio:s.sr/ctx.sampleRate,rate:this.rate,loop:this._loop,out:ctx.sampleRate};
-    if(ok){this.node=new AudioWorkletNode(ctx,'varispeed',{numberOfInputs:0,outputChannelCount:[2],processorOptions:o});this.node.port.onmessage=e=>this.got(e.data);this.node.connect(this.out)}
+    if(ok){this.node=new AudioWorkletNode(ctx,'varispeed',{numberOfInputs:0,outputChannelCount:[2],processorOptions:o,parameterData:{speed:this.rate}});this.node.port.onmessage=e=>this.got(e.data);this.node.connect(this.out)}
     else{
       const c=this.core=new Core(o),n=this.sp=ctx.createScriptProcessor(4096,1,2);
       n.onaudioprocess=e=>{c.render(e.outputBuffer.getChannelData(0),e.outputBuffer.getChannelData(1));this.got({pos:c.pos,id:c.id,ended:c.ended})};n.connect(this.out);
@@ -379,8 +384,8 @@ class Player extends EventTarget{
     if(this.busy||!this.src)return;this.busy=true;
     try{for(;;){
       const s=this.src,n=Math.ceil(s.len/s.C),cur=Math.min(n-1,Math.floor(this.p/s.C)),want=[];
-      for(let i=0,a=this.paused?1:Math.ceil(this.rate*2)+1;i<=a;i++){const k=cur+i;if(k<n)want.push(k);else if(this._loop)want.push(k%n)}
-      for(const k of this.have)if(!want.includes(k)&&k!==cur-1){this.have.delete(k);this.send({drop:k})}
+      for(let i=0,a=this.paused?1:this.rate>2?8:this.rate>1?5:3;i<=a;i++){const k=cur+i;if(k<n)want.push(k);else if(this._loop)want.push(k%n)}
+      for(const k of this.have)if(!want.includes(k)&&k!==cur-1&&!(k>cur&&k<=cur+(this.paused?2:10))){this.have.delete(k);this.send({drop:k})}
       const k=want.find(k=>!this.have.has(k));if(k===undefined||this.closed)break;
       let d;try{d=await s.get(k)}catch(e){d=[new Float32Array(1)]}
       this.have.add(k);this.send({chunk:k,data:d},d.map(x=>x.buffer));
@@ -404,6 +409,8 @@ function tone(p){
   p.hp.frequency.setTargetAtTime(p.f>0?hpHz(p.f):0,t,.02);
 }
 const fmt=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).padStart(2,'0');return h?h+':'+String(m).padStart(2,'0')+':'+x:m+':'+x};
+const jobs=new Map();
+const soon=(k,f)=>{if(!jobs.size)requestAnimationFrame(()=>{const j=[...jobs.values()];jobs.clear();j.forEach(f=>f())});jobs.set(k,f)};
 const fill=i=>i.parentElement.style.setProperty('--p',(i.value-i.min)/((i.max-i.min)||1)*100+'%');
 
 function slider(i,move,done){
@@ -485,12 +492,14 @@ function bar(){
 }
 function play(p){p.a.play().catch(e=>{if(e.name!=='AbortError'&&!p.bad)fail(p,'Playback was blocked. Tap play again.')})}
 function fail(p,t){p.err.textContent=t;p.err.hidden=false}
-function seek(p,s){if(!p.ready)return;p.a.currentTime=Math.min(Math.max(0,s),Math.max(0,p.a.duration-.05));draw(p)}
+function seek(p,s){if(!p.ready)return;p.x=p.shown=null;p.a.currentTime=Math.min(Math.max(0,s),Math.max(0,p.a.duration-.05));draw(p)}
 function draw(p){
   if(p.drag||!p.ready)return;
-  const t=p.a.currentTime;p.s.value=t;fill(p.s);
-  p.s.setAttribute('aria-valuetext',fmt(t));
-  if(document.activeElement!==p.now)p.now.value=fmt(t);
+  const t=p.a.currentTime,x=Math.round(t/p.a.duration*600),f=fmt(t);
+  if(x!==p.x){p.x=x;p.s.value=t;fill(p.s)}
+  if(f===p.shown)return;p.shown=f;
+  p.s.setAttribute('aria-valuetext',f);
+  if(document.activeElement!==p.now)p.now.value=f;
 }
 function add(file){
   const id=++n;let key=file.name+'|'+file.size,k=2;
@@ -512,7 +521,7 @@ function add(file){
   const pp=q('pp'),lp=q('lp'),sp=q('spd'),r1=q('r1'),fi=q('fi'),fl=q('fl'),vi=q('vol');
   const loopUi=()=>{lp.classList.toggle('on',a.loop);lp.setAttribute('aria-pressed',a.loop)};
   const rateUi=()=>{r1.textContent='Speed '+p.rate.toFixed(3)+'×';sp.setAttribute('aria-valuetext',p.rate.toFixed(2)+' times')};
-  const rateSoon=()=>{rateUi();a.speed(p.rate)};
+  const rateSoon=()=>{a.speed(p.rate);soon('r'+id,rateUi)};
   const hz=x=>x>=1000?(x/1000).toFixed(1)+' kHz':Math.round(x)+' Hz';
   const pt=d=>{const t=d*Math.PI/180;return (42*Math.sin(t)).toFixed(1)+' '+(-42*Math.cos(t)).toFixed(1)};
   const filtUi=()=>{
@@ -536,10 +545,10 @@ function add(file){
   lp.onclick=()=>{a.loop=!a.loop;loopUi();save(p);store()};
   sp.value=Math.log2(p.rate)*100;fader(sp,v=>{p.rate=Math.pow(2,v/100);rateSoon()},()=>{save(p);store()});
   r1.onclick=()=>{p.rate=1;sp.value=0;fill(sp);rateSoon();save(p);store()};
-  const setF=v=>{p.f=v;tone(p);filtUi()};
+  const setF=v=>{p.f=v;soon('f'+id,()=>{tone(p);filtUi()})};
   fi.value=p.f;knob(fi,setF,()=>{save(p);store()});fl.onclick=()=>{fi.value=0;setF(0);save(p);store()};
   q('rm').onclick=()=>remove(p);
-  slider(p.s,v=>{p.drag=true;p.now.value=fmt(v)},v=>{p.drag=false;v===null?draw(p):seek(p,v)});
+  slider(p.s,v=>{p.drag=true;p.now.value=fmt(v)},v=>{p.drag=false;p.x=p.shown=null;v===null?draw(p):seek(p,v)});
   vi.value=p.vol;slider(vi,v=>{p.vol=v;level(p)},()=>{save(p);store()});
   p.now.onfocus=()=>p.now.select();
   p.now.onkeydown=e=>{if(e.key==='Enter')p.now.blur();if(e.key==='Escape'){p.now.value=fmt(a.currentTime);p.now.blur()}};
