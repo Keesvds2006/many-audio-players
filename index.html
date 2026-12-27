@@ -97,7 +97,7 @@ main{padding:20px max(16px,3vw) 90px}
 <button id="add2" class="add">Add files</button>
 </section>
 <section id="list" aria-label="Players"></section>
-<p id="ver">Version 3</p>
+<p id="ver">Version 4</p>
 </main>
 <div id="note" role="status" hidden></div>
 <div id="toast" role="status" hidden><span id="msg"></span><button id="undo">Undo</button></div>
@@ -108,7 +108,7 @@ const $=i=>document.getElementById(i);
 const COL=['#ff7a5c','#ff9ecb','#ffd23f','#6fd6d0','#bda8ff'];
 const PLAY='<svg viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg>',PAUSE='<svg viewBox="0 0 24 24"><path d="M5 3h5v18H5zM14 3h5v18h-5z"/></svg>';
 const TYPES={mp3:'audio/mpeg',m4a:'audio/mp4',m4b:'audio/mp4',mp4:'video/mp4',aac:'audio/aac',wav:'audio/wav',flac:'audio/flac',aif:'audio/aiff',aiff:'audio/aiff',caf:'audio/x-caf',ogg:'audio/ogg',opus:'audio/ogg'};
-const VERSION='Version 3',KEY='many-audio-v1';
+const VERSION='Version 4',KEY='many-audio-v1';
 let noteT=0;
 const note=(t,ms=0)=>{clearTimeout(noteT);$('note').textContent=t;$('note').hidden=!t;if(ms)noteT=setTimeout(()=>note(''),ms)};
 addEventListener('error',e=>{if(e.message)note('Something went wrong: '+e.message,15000)});
@@ -126,8 +126,8 @@ class Core{
     Object.assign(this,c); // len and C (chunk length) in file samples, ratio = file rate / output rate, rate, loop, out
     this.chunks=new Map();this.pos=0;this.run=false;this.env=0;this.seekTo=-1;this.id=0;this.ended=false;
     this.step=this.mid=this.to=this.ratio*this.rate;this.k=1-Math.exp(-1/(.03*this.out)); // two 30 ms glides in a row: smooth, with little lag
-    const T=this.T=new Float32Array(8*512+2); // windowed sinc, 8 zero crossings each side
-    for(let i=0;i<8*512;i++){const x=i/512,w=.42+.5*Math.cos(Math.PI*x/8)+.08*Math.cos(Math.PI*x/4);T[i]=x?Math.sin(Math.PI*x)/(Math.PI*x)*w:1}
+    const Z=this.Z=this.Z||8,T=this.T=new Float32Array(Z*2048+2); // windowed sinc, Z zero crossings each side (fewer on slow devices)
+    for(let i=0;i<Z*2048;i++){const x=i/2048,w=.42+.5*Math.cos(Math.PI*x/Z)+.08*Math.cos(2*Math.PI*x/Z);T[i]=x?Math.sin(Math.PI*x)/(Math.PI*x)*w:1}
   }
   msg(m){
     if(m.chunk!==undefined)this.chunks.set(m.chunk,m.data);
@@ -143,31 +143,44 @@ class Core{
     if(i>=this.len){if(!this.loop)return 0;i-=this.len}
     const k=Math.floor(i/this.C),d=this.chunks.get(k);return d?(d[c]||d[0])[i-k*this.C]||0:0;
   }
-  render(L,R){
-    const {T,C}=this;let ok=this.has(this.pos)&&this.has(this.pos+this.step*1000);
-    for(let j=0;j<L.length;j++){
-      this.mid+=(this.to-this.mid)*this.k;this.step+=(this.mid-this.step)*this.k;
-      this.env+=this.run&&ok&&this.seekTo<0?.0025:-.0025; // short fades, so starts, stops and jumps never click
-      if(this.env>1)this.env=1;
-      if(this.env<=0){
-        this.env=0;L[j]=R[j]=0;
-        if(!this.run)this.step=this.mid=this.to;
-        if(this.seekTo>=0){this.pos=this.seekTo;this.seekTo=-1;ok=false}
+  render(L,R){ // plain local variables throughout: old iPads run this far faster than property lookups
+    const T=this.T,C=this.C,Z=this.Z,len=this.len,to=this.to,g1=this.k,n=L.length;
+    let pos=this.pos,step=this.step,mid=this.mid,env=this.env,run=this.run,ok=this.has(pos)&&this.has(pos+step*1000);
+    if(!run&&env<=0&&this.seekTo<0){this.step=this.mid=to;L.fill(0);R.fill(0);return} // paused files cost nothing
+    let k0=-1,x=null,y=null;
+    for(let j=0;j<n;j++){
+      mid+=(to-mid)*g1;step+=(mid-step)*g1;
+      env+=run&&ok&&this.seekTo<0?.0025:-.0025; // short fades, so starts, stops and jumps never click
+      if(env>1)env=1;
+      if(env<=0){
+        env=0;L[j]=R[j]=0;
+        if(!run)step=mid=to;
+        if(this.seekTo>=0){pos=this.seekTo;this.seekTo=-1;ok=false}
         continue;
       }
-      const s=this.step,p=this.pos,c=s>1?1/s:1,W=8/c,a=Math.ceil(p-W),b=Math.floor(p+W),q=c*512,k=Math.floor(a/C);
+      const c=step>1?1/step:1,W=Z/c,a=Math.ceil(pos-W),b=Math.floor(pos+W),q=c*2048,k=Math.floor(a/C);
       let l=0,r=0;
-      const d=a>=0&&b<this.len&&k===Math.floor(b/C)?this.chunks.get(k):null;
-      if(d){
-        const x=d[0],y=d[1]||x,o=k*C;
-        for(let i=a;i<=b;i++){const u=Math.abs(p-i)*q,n=u|0,h=T[n]+(T[n+1]-T[n])*(u-n);l+=x[i-o]*h;r+=y[i-o]*h}
-      }else for(let i=a;i<=b;i++){const u=Math.abs(p-i)*q,n=u|0,h=T[n]+(T[n+1]-T[n])*(u-n);l+=this.at(0,i)*h;r+=this.at(1,i)*h}
-      const g=this.env*c;L[j]=l*g;R[j]=r*g;
-      this.pos+=s;
-      if(this.pos>=this.len){if(this.loop)this.pos-=this.len;else{this.pos=this.len;this.run=false;this.ended=true;this.env=0}}
+      if(a>=0&&b<len&&b<(k+1)*C&&(k===k0||this.chunks.has(k))){
+        if(k!==k0){const d=this.chunks.get(k);k0=k;x=d[0];y=d[1]||null}
+        const o=k*C,e=b-o,m=Math.floor(pos)-o;let i=a-o,u=(pos-a)*q;
+        if(y){for(;i<=m;i++,u-=q){const h=T[u|0];l+=x[i]*h;r+=y[i]*h}for(u=-u;i<=e;i++,u+=q){const h=T[u|0];l+=x[i]*h;r+=y[i]*h}}
+        else{for(;i<=m;i++,u-=q)l+=x[i]*T[u|0];for(u=-u;i<=e;i++,u+=q)l+=x[i]*T[u|0];r=l}
+      }else for(let i=a;i<=b;i++){const h=T[Math.abs(pos-i)*q|0];l+=this.at(0,i)*h;r+=this.at(1,i)*h}
+      const g=env*c;L[j]=l*g;R[j]=r*g;
+      pos+=step;
+      if(pos>=len){if(this.loop)pos-=len;else{pos=len;run=false;this.ended=true;env=0}}
     }
+    this.pos=pos;this.step=step;this.mid=mid;this.env=env;this.run=run;
   }
 }
+// Time the engine once: a slow device gets a shorter filter, which halves the work for a touch less treble.
+const Z=(()=>{
+  const c=new Core({len:1e6,C:1e6,ratio:1,rate:2,loop:false,out:48000}),L=new Float32Array(128),R=new Float32Array(128);
+  c.msg({chunk:0,data:[new Float32Array(1e6),new Float32Array(1e6)]});c.msg({run:true});
+  for(let i=0;i<150;i++)c.render(L,R);
+  const t=performance.now();for(let i=0;i<150;i++)c.render(L,R); // 0.4 s of sound at 2x
+  return performance.now()-t>12?4:8;
+})();
 const rms=d=>{let s=0;for(const x of d)s+=x*x;return Math.sqrt(s/(d.length||1))};
 const bytes=async(f,a,b)=>new Uint8Array(await f.slice(a,b).arrayBuffer());
 const str=(u,o)=>String.fromCharCode(u[o],u[o+1],u[o+2],u[o+3]);
@@ -350,8 +363,8 @@ class Player extends EventTarget{
     try{s=await source(this.file);if(s)await Promise.race([s.get(0),new Promise((_,no)=>setTimeout(no,10000))])}catch(e){s=null}
     if(!s){s=await this.media();if(!s)return}
     const ok=await worklet;if(this.closed)return;
-    $('ver').textContent=VERSION+(ok?'':', basic audio mode');
-    const o={len:s.len,C:s.C,ratio:s.sr/ctx.sampleRate,rate:this.rate,loop:this._loop,out:ctx.sampleRate};
+    $('ver').textContent=VERSION+(Z<8?', light engine':'')+(ok?'':', basic audio mode');
+    const o={len:s.len,C:s.C,ratio:s.sr/ctx.sampleRate,rate:this.rate,loop:this._loop,out:ctx.sampleRate,Z};
     if(ok){this.node=new AudioWorkletNode(ctx,'varispeed',{numberOfInputs:0,outputChannelCount:[2],processorOptions:o,parameterData:{speed:this.rate}});this.node.port.onmessage=e=>this.got(e.data);this.node.connect(this.out)}
     else{
       const c=this.core=new Core(o),n=this.sp=ctx.createScriptProcessor(4096,1,2);
