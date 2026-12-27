@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-title" content="Audio players">
 <meta name="theme-color" content="#3d1a45">
 <style>
-:root{color-scheme:dark;--bg:#2a1030;--bar:#3d1a45;--ink:#fff1f8;--dark:#230b29;--hot:#ffd23f}
+:root{--z:1px;color-scheme:dark;--bg:#2a1030;--bar:#3d1a45;--ink:#fff1f8;--dark:#230b29;--hot:#ffd23f}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Rubik,system-ui,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
 button,input{font:inherit;color:inherit}
@@ -20,10 +20,10 @@ button:disabled{opacity:.45;cursor:default}
 [hidden]{display:none!important}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 /* sliders: the wrapper takes touches, so a tap anywhere jumps there */
-.sl{display:block;height:44px;padding:10px 0;touch-action:pan-y;cursor:pointer;user-select:none;-webkit-user-select:none}
-.sl input{pointer-events:none;-webkit-appearance:none;appearance:none;display:block;width:100%;height:24px;margin:0;border-radius:8px;background:linear-gradient(90deg,var(--f) var(--p,0%),var(--t) var(--p,0%))}
-.sl input::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:32px;border-radius:4px;background:var(--f)}
-.sl input::-moz-range-thumb{width:8px;height:32px;border:0;border-radius:4px;background:var(--f)}
+.sl{display:block;height:calc(44*var(--z));padding:calc(10*var(--z)) 0;touch-action:pan-y;cursor:pointer;user-select:none;-webkit-user-select:none}
+.sl input{pointer-events:none;-webkit-appearance:none;appearance:none;display:block;width:100%;height:calc(24*var(--z));margin:0;border-radius:calc(8*var(--z));background:linear-gradient(90deg,var(--f) var(--p,0%),var(--t) var(--p,0%))}
+.sl input::-webkit-slider-thumb{-webkit-appearance:none;width:calc(8*var(--z));height:calc(32*var(--z));border-radius:calc(4*var(--z));background:var(--f)}
+.sl input::-moz-range-thumb{width:calc(8*var(--z));height:calc(32*var(--z));border:0;border-radius:calc(4*var(--z));background:var(--f)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
 <style>
@@ -39,6 +39,7 @@ header button{background:#5a2c64}
 <button id="pauseAll" disabled>Pause all</button>
 <button id="resumeAll" disabled>Resume all</button>
 <div class="mv"><span>Master</span><div class="sl"><input id="master" type="range" min="0" max="100" value="100" aria-label="Master volume"></div></div>
+<div class="mv"><span>Size</span><div class="sl"><input id="size" type="range" min="60" max="160" value="100" aria-label="Size of the players"></div></div>
 <button id="add" class="add">Add files</button>
 <input id="files" type="file" multiple hidden accept="audio/*,video/mp4,.mp3,.m4a,.m4b,.aac,.wav,.flac,.aif,.aiff,.caf,.ogg,.opus,.mp4">
 </header>
@@ -49,39 +50,42 @@ main{padding:20px max(16px,3vw) 90px}
 #empty p{margin:0 auto 22px;max-width:46ch}
 #empty button{font-size:18px;min-height:54px;padding:0 26px}
 #empty svg{width:100%;height:auto;display:block}
-#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:14px}
-.c{background:var(--c);color:var(--dark);border-radius:20px;padding:14px 16px 10px;--f:var(--dark);--t:#230b2933}
+#list{font-size:calc(16*var(--z))}
+.c button{min-height:calc(44*var(--z));min-width:calc(44*var(--z));border-radius:calc(12*var(--z));padding:0 calc(14*var(--z))}
+.t input:focus{font-size:max(16px,1em)} /* iPads zoom the page into smaller fields */
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,calc(330*var(--z))),1fr));gap:calc(14*var(--z))}
+.c{background:var(--c);color:var(--dark);border-radius:calc(20*var(--z));padding:calc(14*var(--z)) calc(16*var(--z)) calc(10*var(--z));--f:var(--dark);--t:#230b2933}
 .c :focus-visible{outline-color:var(--dark)}
-.top{display:flex;gap:8px;align-items:flex-start}
-.n{flex:1;margin:0;font-size:17px;line-height:1.25;font-weight:700;overflow-wrap:anywhere;min-height:44px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.top{display:flex;gap:calc(8*var(--z));align-items:flex-start}
+.n{flex:1;margin:0;font-size:calc(17*var(--z));line-height:1.25;font-weight:700;overflow-wrap:anywhere;min-height:calc(44*var(--z));display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .c button{background:#230b291f}
-.c .rm{margin:-6px -8px 0 0;background:none;padding:0;display:grid;place-items:center}
+.c .rm{margin:calc(-6*var(--z)) calc(-8*var(--z)) 0 0;background:none;padding:0;display:grid;place-items:center}
 .t{display:flex;justify-content:space-between;align-items:center;font-variant-numeric:tabular-nums}
-.t input{width:92px;height:44px;border:0;background:none;padding:0;border-bottom:2px dotted #230b2980;border-radius:0}
-.ctl{display:flex;gap:8px;align-items:center;margin-top:8px}
-.ctl button{flex:1;padding:0 4px}
-.c .pp{flex:1.6;background:var(--dark);color:var(--c);min-height:52px;display:grid;place-items:center}
-.pp svg,.rm svg{width:22px;height:22px;fill:currentColor}
+.t input{width:calc(92*var(--z));height:calc(44*var(--z));border:0;background:none;padding:0;border-bottom:2px dotted #230b2980;border-radius:0}
+.ctl{display:flex;gap:calc(8*var(--z));align-items:center;margin-top:calc(8*var(--z))}
+.ctl button{flex:1;padding:0 calc(4*var(--z))}
+.c .pp{flex:1.6;background:var(--dark);color:var(--c);min-height:calc(52*var(--z));display:grid;place-items:center}
+.pp svg,.rm svg{width:calc(22*var(--z));height:calc(22*var(--z));fill:currentColor}
 .c .on{background:var(--dark);color:var(--c)}
-.pos{position:relative;height:76px;padding:26px 0}
-.wv{display:none;position:absolute;inset:6px 4px;background:linear-gradient(90deg,var(--dark) var(--p,0%),#230b2966 var(--p,0%));-webkit-mask-size:100% 100%;mask-size:100% 100%}
+.pos{position:relative;height:calc(76*var(--z));padding:calc(26*var(--z)) 0}
+.wv{display:none;position:absolute;inset:calc(6*var(--z)) calc(4*var(--z));background:linear-gradient(90deg,var(--dark) var(--p,0%),#230b2966 var(--p,0%));-webkit-mask-size:100% 100%;mask-size:100% 100%}
 .hasw .wv{display:block}.hasw input{position:relative;background:none}
-.hasw input::-webkit-slider-thumb{width:4px;height:68px}.hasw input::-moz-range-thumb{width:4px;height:68px}
-.v{display:flex;gap:10px;align-items:center;margin-top:4px}.v .sl{flex:1}
-.v>span{flex:none;width:58px}
-.mid{touch-action:none;margin-top:-4px}
+.hasw input::-webkit-slider-thumb{width:calc(4*var(--z));height:calc(68*var(--z))}.hasw input::-moz-range-thumb{width:calc(4*var(--z));height:calc(68*var(--z))}
+.v{display:flex;gap:calc(10*var(--z));align-items:center;margin-top:calc(4*var(--z))}.v .sl{flex:1}
+.v>span{flex:none;width:calc(58*var(--z))}
+.mid{touch-action:none;margin-top:calc(-4*var(--z))}
 .c .r1{background:none;padding:0;text-align:left;font-weight:700;font-variant-numeric:tabular-nums}
 .ctl button{line-height:1.1}
-.mix{display:grid;grid-template-columns:minmax(0,1fr) 98px;gap:14px;align-items:center;margin-top:4px}
+.mix{display:grid;grid-template-columns:minmax(0,1fr) calc(98*var(--z));gap:calc(14*var(--z));align-items:center;margin-top:calc(4*var(--z))}
 .mid input{background:linear-gradient(90deg,var(--t) min(var(--p),50%),var(--f) min(var(--p),50%),var(--f) max(var(--p),50%),var(--t) max(var(--p),50%))}
 .flt{text-align:center}
-.kn{position:relative;width:76px;height:76px;margin:6px auto 0;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.kn{position:relative;width:calc(76*var(--z));height:calc(76*var(--z));margin:calc(6*var(--z)) auto 0;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .kn svg{display:block;width:100%;height:100%}
 .kn input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;pointer-events:none}
 .kn:focus-within{outline:3px solid var(--dark);border-radius:50%}.kn:focus-within:not(:has(:focus-visible)){outline:0}
 .kn path{fill:none;stroke:var(--dark);stroke-width:7;stroke-linecap:round}.kn .ring{stroke:#230b2933}.kn circle{fill:var(--dark)}.kn .tick{stroke:var(--c);stroke-width:6}
-.c .fl{background:none;padding:0;font-size:13px;line-height:1.15;width:100%}
-.err{margin:6px 0;font-weight:500}
+.c .fl{background:none;padding:0;font-size:calc(13*var(--z));line-height:1.15;width:100%}
+.err{margin:calc(6*var(--z)) 0;font-weight:500}
 #ver{text-align:center;font-size:13px;opacity:.7;margin:28px 0 0}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#fff;color:var(--dark);border-radius:14px;padding:6px 6px 6px 18px;display:flex;gap:12px;align-items:center;width:max-content;max-width:calc(100% - 32px)}
 #note{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:#fff;color:var(--dark);border-radius:14px;padding:12px 18px;width:max-content;max-width:calc(100% - 32px);overflow-wrap:anywhere}
@@ -97,7 +101,7 @@ main{padding:20px max(16px,3vw) 90px}
 <button id="add2" class="add">Add files</button>
 </section>
 <section id="list" aria-label="Players"></section>
-<p id="ver">Version 5</p>
+<p id="ver">Version 6</p>
 </main>
 <div id="note" role="status" hidden></div>
 <div id="toast" role="status" hidden><span id="msg"></span><button id="undo">Undo</button></div>
@@ -108,7 +112,7 @@ const $=i=>document.getElementById(i);
 const COL=['#ff7a5c','#ff9ecb','#ffd23f','#6fd6d0','#bda8ff'];
 const PLAY='<svg viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg>',PAUSE='<svg viewBox="0 0 24 24"><path d="M5 3h5v18H5zM14 3h5v18h-5z"/></svg>';
 const TYPES={mp3:'audio/mpeg',m4a:'audio/mp4',m4b:'audio/mp4',mp4:'video/mp4',aac:'audio/aac',wav:'audio/wav',flac:'audio/flac',aif:'audio/aiff',aiff:'audio/aiff',caf:'audio/x-caf',ogg:'audio/ogg',opus:'audio/ogg'};
-const VERSION='Version 5',KEY='many-audio-v1';
+const VERSION='Version 6',KEY='many-audio-v1';
 let noteT=0;
 const note=(t,ms=0)=>{clearTimeout(noteT);$('note').textContent=t;$('note').hidden=!t;if(ms)noteT=setTimeout(()=>note(''),ms)};
 addEventListener('error',e=>{if(e.message)note('Something went wrong: '+e.message,15000)});
@@ -493,7 +497,7 @@ function knob(i,move,done){
   i.addEventListener('input',()=>{move(+i.value);done()});
 }
 function save(p){mem[p.key]={pos:p.ready?p.a.currentTime:p.start,vol:p.vol,loop:p.a.loop,rate:p.rate,f:p.f,w:p.w}}
-function saveAll(){ps.forEach(save);mem._master=master;store()}
+function saveAll(){ps.forEach(save);mem._master=master;mem._size=size;store()}
 // Waveforms: read ~120 short samples along the file, never the whole thing, so long files stay light.
 const BARS=120,wait=ms=>new Promise(r=>setTimeout(r,ms));
 function wave(p,v){
@@ -611,6 +615,9 @@ addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{e.preventDefault();take(e.dataTransfer.files)});
 $('pauseAll').onclick=()=>{held=ps.filter(p=>!p.a.paused);held.forEach(p=>p.a.pause())};
 $('resumeAll').onclick=()=>{const h=held;held=[];h.forEach(play)};
+let size=mem._size||100;
+const resize=v=>{size=Math.abs(v-100)<4?100:v;soon('size',()=>$('list').style.setProperty('--z',size/100+'px'))};
+$('size').value=size;resize(size);slider($('size'),resize,saveAll);
 $('master').value=master;
 slider($('master'),v=>{master=v;ps.forEach(level)},saveAll);
 setInterval(()=>{if(ps.some(p=>!p.a.paused))saveAll()},5000);
